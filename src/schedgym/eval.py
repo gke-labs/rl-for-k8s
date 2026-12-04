@@ -79,6 +79,29 @@ def evaluate_baselines(clusters: list[ClusterBatch], seed: int = 0) -> list[Metr
     ]
 
 
+def make_picker(model, samples: int = 1):
+    """Jitted `pick(params, enc, key) -> [B, max_pods]` node choices for a
+    batch of encoded clusters (see `policy_assignments` for the semantics of
+    `samples`). Build it once and reuse it: a long-running scheduler would
+    otherwise pay the XLA compile on every call."""
+
+    @jax.jit
+    def pick(params, enc, k):
+        logits = jax.vmap(lambda e: model.apply(params, e)[0])(enc)  # [B, P, N]
+        argmax = jnp.argmax(logits, axis=-1)
+        if samples <= 1:
+            return argmax
+        keys = jax.random.split(k, samples)
+        sampled = jax.vmap(lambda kk: jax.random.categorical(kk, logits, axis=-1))(keys)  # [K, B, P]
+        cands = jnp.concatenate([argmax[None], sampled], axis=0)  # [K+1, B, P]
+        steps = jax.vmap(lambda a: jax.vmap(compute_reward)(a, enc))(cands)
+        score = jnp.where(steps.is_feasible, steps.reward, -1e9 + steps.legal_frac)
+        best = jnp.argmax(score, axis=0)
+        return cands[best, jnp.arange(cands.shape[1])]
+
+    return pick
+
+
 def policy_assignments(
     params,
     model,
@@ -103,26 +126,13 @@ def policy_assignments(
     """
     out: list[list[int]] = []
     key = jax.random.PRNGKey(seed)
-
-    @jax.jit
-    def pick(enc, k):
-        logits = jax.vmap(lambda e: model.apply(params, e)[0])(enc)  # [B, P, N]
-        argmax = jnp.argmax(logits, axis=-1)
-        if samples <= 1:
-            return argmax
-        keys = jax.random.split(k, samples)
-        sampled = jax.vmap(lambda kk: jax.random.categorical(kk, logits, axis=-1))(keys)  # [K, B, P]
-        cands = jnp.concatenate([argmax[None], sampled], axis=0)  # [K+1, B, P]
-        steps = jax.vmap(lambda a: jax.vmap(compute_reward)(a, enc))(cands)
-        score = jnp.where(steps.is_feasible, steps.reward, -1e9 + steps.legal_frac)
-        best = jnp.argmax(score, axis=0)
-        return cands[best, jnp.arange(cands.shape[1])]
+    pick = make_picker(model, samples)
 
     for lo in range(0, len(clusters), chunk):
         part = clusters[lo : lo + chunk]
         enc = encode_batch(part, max_pods, max_nodes)
         key, sub = jax.random.split(key)
-        actions = jax.device_get(pick(enc, sub))
+        actions = jax.device_get(pick(params, enc, sub))
         for cluster, row in zip(part, actions):
             out.append([int(a) for a in row[: len(cluster.pods)]])
     return out

@@ -44,6 +44,8 @@ src/schedgym/
   baselines.py        # heuristic baselines
   eval.py             # policy (argmax / best-of-K) vs. baselines, per load tier
   schedule.py         # schedule YAML manifests with a trained checkpoint
+  k8s/                # live Kubernetes scheduler: API adapter + bind loop
+deploy/               # image, manifests, kind-up.sh / verify.sh
 tests/                # pytest suite
 examples/             # sample k8s-style pod/node YAML
 ```
@@ -84,6 +86,18 @@ Schedule real-ish YAML manifests (best-of-K sample-and-check, with a
 ```bash
 python -m schedgym.schedule examples/sample_pods.yaml examples/sample_nodes.yaml \
   --checkpoint runs/si3_L3_si30_ppo_kl0.5/checkpoints/si.pkl --samples 16
+```
+
+Run the policy as a real Kubernetes scheduler on kind (DESIGN.md sec 12).
+This needs docker and kind, plus the `k8s` extra for the verifier:
+
+```bash
+pip install -e ".[dev,k8s]"
+deploy/kind-up.sh --mode secondary   # rl-scheduler next to kube-scheduler
+deploy/verify.sh  --mode secondary   # single pod + 15-pod batch, vs default-scheduler
+deploy/kind-up.sh --mode replace --recreate   # rl-scheduler replaces kube-scheduler
+deploy/verify.sh  --mode replace     # + DaemonSet and CoreDNS placement
+kind delete cluster --name rl-sched
 ```
 
 Run the test suite:

@@ -17,6 +17,10 @@ dependencies = [
 dev = [
     "pytest>=8.0",
 ]
+# Kubernetes scheduler (schedgym.k8s) and deploy/verify.py.
+k8s = [
+    "kubernetes>=30.0",
+]
 # NVIDIA GPU support (pip-bundled CUDA 13 runtime; needs a driver that
 # supports CUDA 13). Install with: pip install -e ".[dev,cuda]"
 cuda = [

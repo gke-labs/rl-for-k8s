@@ -1,0 +1,129 @@
+# Test batch for deploy/verify.sh, created all at once so rl-scheduler
+# places it as one batch. verify.py sets the namespace and schedulerName.
+#
+# Every pod is checked against the full constraint oracle. These checks are
+# also asserted explicitly (worker sizes are listed in deploy/kind-up.sh):
+#   db-0          nodeSelector disktype=hdd             -> the zone-c worker
+#   ml-train-0    tolerates dedicated=ml, workload=ml   -> the tainted worker
+#   cache-0/1     required anti-affinity on hostname    -> different nodes
+#   edge-0/1      both use hostPort 18080               -> different nodes
+#   api-0..3      zone topology spread, maxSkew 1       -> skew <= 1
+#   too-big-0     requests 64 CPUs (no node has them)    -> stays Pending
+# Untainted workers have 20 CPU / 40Gi in total. Everything except
+# ml-train and too-big requests 16 CPU / 32Gi of that (~80%).
+apiVersion: v1
+kind: Pod
+metadata: {name: db-0, labels: {app: db}}
+spec:
+  nodeSelector: {disktype: hdd}
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "3", memory: 6Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: ml-train-0, labels: {app: ml-train}}
+spec:
+  nodeSelector: {workload: ml}
+  tolerations: [{key: dedicated, operator: Equal, value: ml, effect: NoSchedule}]
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "6", memory: 12Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: cache-0, labels: {app: cache}}
+spec:
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - {labelSelector: {matchLabels: {app: cache}}, topologyKey: kubernetes.io/hostname}
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: cache-1, labels: {app: cache}}
+spec:
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - {labelSelector: {matchLabels: {app: cache}}, topologyKey: kubernetes.io/hostname}
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: edge-0, labels: {app: edge}}
+spec:
+  containers:
+    - name: c
+      image: registry.k8s.io/pause:3.10
+      ports: [{containerPort: 18080, hostPort: 18080}]
+      resources: {requests: {cpu: 500m, memory: 1Gi}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: edge-1, labels: {app: edge}}
+spec:
+  containers:
+    - name: c
+      image: registry.k8s.io/pause:3.10
+      ports: [{containerPort: 18080, hostPort: 18080}]
+      resources: {requests: {cpu: 500m, memory: 1Gi}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: api-0, labels: {app: api}}
+spec:
+  topologySpreadConstraints:
+    - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: api}}}
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: 1500m, memory: 3Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: api-1, labels: {app: api}}
+spec:
+  topologySpreadConstraints:
+    - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: api}}}
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: 1500m, memory: 3Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: api-2, labels: {app: api}}
+spec:
+  topologySpreadConstraints:
+    - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: api}}}
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: 1500m, memory: 3Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: api-3, labels: {app: api}}
+spec:
+  topologySpreadConstraints:
+    - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: api}}}
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: 1500m, memory: 3Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: batch-0, labels: {app: batch}}
+spec:
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: batch-1, labels: {app: batch}}
+spec:
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: batch-2, labels: {app: batch}}
+spec:
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: batch-3, labels: {app: batch}}
+spec:
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: too-big-0, labels: {app: too-big}}
+spec:
+  containers: [{name: c, image: registry.k8s.io/pause:3.10, resources: {requests: {cpu: "64", memory: 1Gi}}}]

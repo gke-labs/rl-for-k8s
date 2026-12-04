@@ -1,0 +1,41 @@
+# Replace mode: copied into the control-plane node's
+# /etc/kubernetes/manifests/ after kube-scheduler.yaml is moved out of it.
+# The kubelet runs it as a static pod, in the same slot and with the same
+# credentials (/etc/kubernetes/scheduler.conf, user system:kube-scheduler) as
+# the kube-scheduler it replaces. A static pod needs no scheduler to place it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rl-scheduler
+  namespace: kube-system
+  labels:
+    component: rl-scheduler
+    tier: control-plane
+spec:
+  hostNetwork: true
+  priority: 2000001000
+  priorityClassName: system-node-critical
+  containers:
+    - name: rl-scheduler
+      image: rl-scheduler:dev
+      imagePullPolicy: Never
+      args:
+        - --kubeconfig=/etc/kubernetes/scheduler.conf
+        - --scheduler-name=default-scheduler
+        - --scheduler-name=rl-scheduler
+        - --samples=512
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+      securityContext:
+        runAsUser: 0  # scheduler.conf is root-only on the node
+      volumeMounts:
+        - name: kubeconfig
+          mountPath: /etc/kubernetes/scheduler.conf
+          readOnly: true
+  volumes:
+    - name: kubeconfig
+      hostPath:
+        path: /etc/kubernetes/scheduler.conf
+        type: FileOrCreate

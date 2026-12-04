@@ -26,6 +26,8 @@ class SelectorOperator(str, Enum):
     NOT_IN = "NotIn"
     EXISTS = "Exists"
     DOES_NOT_EXIST = "DoesNotExist"
+    GT = "Gt"  # node affinity only: label value parsed as an integer
+    LT = "Lt"
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,12 @@ class LabelSelectorRequirement:
             return labels[self.key] in self.values
         if self.operator == SelectorOperator.NOT_IN:
             return labels[self.key] not in self.values
+        if self.operator in (SelectorOperator.GT, SelectorOperator.LT):
+            try:
+                have, want = int(labels[self.key]), int(self.values[0])
+            except (ValueError, IndexError):
+                return False
+            return have > want if self.operator == SelectorOperator.GT else have < want
         raise ValueError(f"unsupported operator {self.operator}")
 
 

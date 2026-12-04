@@ -1,0 +1,7 @@
+# Build context is the repo root; send only what the image needs.
+*
+!pyproject.toml
+!README.md
+!src/
+!runs/*/checkpoints/si.pkl
+**/__pycache__

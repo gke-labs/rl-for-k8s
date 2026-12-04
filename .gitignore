@@ -5,3 +5,5 @@ __pycache__/
 .pytest_cache/
 # checkpoints are large (~2.7 MB each); commit selected ones with `git add -f`
 runs/**/checkpoints/*.pkl
+# kind clusters from deploy/kind-up.sh (kubeconfigs, generated configs, kubectl)
+.kind/

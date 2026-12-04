@@ -638,6 +638,72 @@ Single-shot argmax (21.7%) is still below BFD. Closing that gap is the job
 of the autoregressive decoder (sec 5), which would also let action masking
 prevent most overcommits instead of sampling around them.
 
+## 12. Running the policy as a Kubernetes scheduler (2026-12-03)
+
+`schedgym.k8s` turns the policy into a real scheduler. It watches the API
+server and binds pods. `deploy/` builds it into an image and stands up a
+kind cluster around it.
+
+**How it plugs in.** kube-scheduler is just a client that binds pods whose
+`spec.schedulerName` it serves, so there are two ways to swap it
+(`deploy/kind-up.sh --mode`):
+
+- `secondary`: a Deployment named `rl-scheduler`, running next to the stock
+  scheduler (the documented "multiple schedulers" pattern). Pods opt in with
+  `schedulerName: rl-scheduler`. RBAC reuses `system:kube-scheduler`.
+- `replace`: `kube-scheduler.yaml` is moved out of the control plane's
+  `/etc/kubernetes/manifests`, and `rl-scheduler` runs as a static pod in its
+  place, using the same `scheduler.conf` credentials. It serves
+  `default-scheduler` and `rl-scheduler`, so it also places system pods
+  (CoreDNS, DaemonSets). It has to be a static pod: a Deployment would need
+  a scheduler to place it.
+
+Scheduler extenders and Go framework plugins were not used. Both score one
+pod at a time, which would throw away the one-shot batch decoding (sec 2).
+
+**Loop** (`k8s/scheduler.py`): a pod watch wakes the loop. It waits for the
+burst to settle (1 s of quiet, at most 5 s), then does a consistent re-list
+and schedules pending pods in batches of up to 20. Pods that fit on no node
+even alone are set aside first, since one such pod would make every joint
+sample infeasible. Each batch gets best-of-K from the policy, checked by the
+Python oracle and redrawn up to 3 times, with `best_fit_decreasing` as the
+fallback. Pods are bound with the Binding subresource, each with a
+`Scheduled` event from `rl-scheduler`. Unplaced pods get
+`PodScheduled=False/Unschedulable` and an exponential retry delay, which
+resets when any pod is deleted. Each batch's decision is logged as one JSON
+line.
+
+**Adapter** (`k8s/adapter.py`): API JSON becomes a `ClusterBatch`. Bound,
+non-terminal pods become `ExistingPod` load. Requests are computed as
+kube-scheduler does: init containers, sidecars, overhead. DaemonSet
+`matchFields: metadata.name` becomes a `kubernetes.io/hostname` term. The
+`Gt`/`Lt` operators were added to the data model. Gaps: (anti-)affinity
+and spread selectors ignore namespaces. Spread domains count every node with
+the topology key; real k8s honours the pod's node affinity there by
+default, so this check is stricter. Volumes and `maxPods` are not modelled.
+
+**Results** (`deploy/verify.sh`, kind v0.33 / k8s v1.37). Workers have
+4/8/8/16 CPU (set with `--kube-reserved`), in three zones, one hdd and one
+tainted. Both modes pass every check: single pod; a 15-pod batch with
+nodeSelector, a taint, anti-affinity, a hostPort and zone spread (14 placed
+by the policy, the 64-CPU pod left Unschedulable); every binding matching
+the logged decision; the oracle passing on the live cluster state. Replace
+mode also passes for a DaemonSet and for restarted CoreDNS pods. Notes:
+
+- This batch is far harder for the policy than the synthetic eval: only
+  ~0.5% of samples are feasible. Best-of-64 found a feasible placement in
+  15/40 tries, best-of-512 in 39/40. So the deployed default is K=512 with
+  3 attempts. That costs ~12 ms per batch on 2 CPUs, after a ~2 s compile
+  at startup. Dropping nodes no batch pod can use (here the control plane)
+  raises the per-sample rate ~2.6x, but did not change best-of-K, so it is
+  not done.
+- Against the stock scheduler on the same batch, both use all 3 untainted
+  workers, because the zone spread forces it. The policy packs unevenly
+  (96/70/89% CPU), while the stock scheduler balances (78/82/82%).
+- Running a second 5-node kind cluster needs higher inotify limits (512
+  instances, 524288 watches). Otherwise containerd's CRI plugin fails with
+  "too many open files". `kind-up.sh` checks this first.
+
 ## 11. Known risks / open items
 
 - One-shot + full inter-pod constraints is the hardest combination we
@@ -647,9 +713,9 @@ prevent most overcommits instead of sampling around them.
 - Hashing-trick label embeddings mean semantically different label
   strings could collide; acceptable for v1, revisit if eval shows
   systematic constraint violations traceable to collisions.
-- No real cluster integration in v1 (by choice) — the data model is
-  intentionally kept close to real k8s fields so this remains possible
-  later without a rewrite, but nothing here talks to an API server.
+- Cluster integration now exists (sec 12), though only tried on kind.
+  Batches are capped at the network's 20 pods / 12 nodes; past 12 nodes the
+  scheduler uses `best_fit_decreasing`.
 - Reward is unnormalized hand-tuned constants (`feasibility_penalty`
   weight vs. consolidation bonus) — will need tuning once training is
   actually run; not treated as solved by this scaffold.

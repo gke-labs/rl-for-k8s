@@ -1,0 +1,77 @@
+# Secondary-scheduler mode: rl-scheduler runs next to kube-scheduler and
+# only handles pods with `spec.schedulerName: rl-scheduler`.
+# (Pattern from https://kubernetes.io/docs/tasks/extend-kubernetes/configure-multiple-schedulers/)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rl-scheduler
+  namespace: kube-system
+---
+# Same permissions as kube-scheduler: read pods/nodes, bind pods, patch pod
+# status, write events.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: rl-scheduler-as-kube-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kube-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: rl-scheduler
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: rl-scheduler-as-volume-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:volume-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: rl-scheduler
+    namespace: kube-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rl-scheduler
+  namespace: kube-system
+  labels:
+    component: rl-scheduler
+spec:
+  replicas: 1  # no leader election: run exactly one
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      component: rl-scheduler
+  template:
+    metadata:
+      labels:
+        component: rl-scheduler
+    spec:
+      serviceAccountName: rl-scheduler
+      priorityClassName: system-cluster-critical
+      # Keep the scheduler off the workers so it does not use the capacity
+      # it is packing.
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: rl-scheduler
+          image: rl-scheduler:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --scheduler-name=rl-scheduler
+            - --samples=512
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
